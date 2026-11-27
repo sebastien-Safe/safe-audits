@@ -19,11 +19,6 @@
   l.rel = 'canonical';
   l.href = 'https://audits.safe-digitalisation.fr/core/audit/mission.html?m=' + m;
   document.head.appendChild(l);
-  if (location.hostname === 'vente.safe-digitalisation.fr') {
-    var r = document.createElement('meta');
-    r.name = 'robots'; r.content = 'noindex, nofollow';
-    document.head.appendChild(r);
-  }
 })();
 </script>
 <style>
@@ -216,10 +211,8 @@ function applyConfig(){
     notice.textContent = CFG.notice;
     notice.style.display = 'block';
   }
-  // Le domaine public revient au hub des audits ; vente revient à la prospection CRM.
-  if (location.hostname === 'vente.safe-digitalisation.fr') {
-    document.getElementById('btn-back').href = 'https://crm.safe-digitalisation.fr/prospection/';
-  } else if (location.hostname === 'audits.safe-digitalisation.fr') {
+  // Le domaine public revient au hub des audits.
+  if (location.hostname === 'audits.safe-digitalisation.fr') {
     document.getElementById('btn-back').href = 'https://audits.safe-digitalisation.fr/';
   }
   document.documentElement.style.setProperty('--m', CFG.color);
