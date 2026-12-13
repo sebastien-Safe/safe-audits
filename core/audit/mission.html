@@ -99,6 +99,8 @@ h1,h2,h3{font-family:var(--ff-disp);color:#fff;line-height:1.2;letter-spacing:-.
 .field input:focus{outline:none;border-color:var(--m)}
 .consent{display:flex;align-items:flex-start;gap:10px;padding:12px;background:rgba(var(--m-rgb),.07);border:1px solid rgba(var(--m-rgb),.2);border-radius:10px;margin-bottom:16px;cursor:pointer;font-size:.78rem;color:var(--mut-2);line-height:1.5}
 .consent input[type=checkbox]{width:18px;height:18px;flex-shrink:0;margin-top:1px;accent-color:var(--m);cursor:pointer}
+.consent-info{font-size:.7rem;color:var(--mut);line-height:1.5;margin:-6px 0 12px}
+.consent-info a,.consent a{color:inherit}
 .btn-gen{width:100%;padding:13px;border-radius:12px;background:linear-gradient(135deg,var(--m),var(--m2));border:none;color:#fff;font-family:var(--ff-disp);font-weight:700;font-size:.9rem;cursor:pointer;transition:.15s;margin-bottom:8px}
 .btn-gen:hover{transform:translateY(-1px)}
 .btn-gen:disabled{opacity:.38;cursor:not-allowed;transform:none}
@@ -156,9 +158,10 @@ h1,h2,h3{font-family:var(--ff-disp);color:#fff;line-height:1.2;letter-spacing:-.
     <div class="field"><label>E-MAIL *</label><input id="f-email" type="email" placeholder="contact@entreprise.fr" autocomplete="email"></div>
     <div class="field"><label>TÉLÉPHONE</label><input id="f-tel" type="tel" placeholder="06 12 34 56 78" autocomplete="tel"></div>
     <label class="consent">
-      <input type="checkbox" id="f-rgpd">
-      <span id="consent-text">J'autorise S@FE à conserver mes coordonnées dans le cadre du suivi de ce diagnostic. Données non transmises à des tiers (Art. 13 RGPD).</span>
+      <input type="checkbox" id="f-contact" name="consent_contact" value="1">
+      <span>J'accepte que S@FE me contacte à propos de mon diagnostic. <em>(facultatif)</em></span>
     </label>
+    <p class="consent-info">Votre rapport vous est envoyé par e-mail dans tous les cas (sous-traitants techniques : Cloudflare, Brevo). Sans cette case, S@FE ne conserve pas vos coordonnées et ne vous relance pas. Avec, elles sont conservées 3 ans après notre dernier échange ; vous pouvez retirer votre accord à tout moment en écrivant à contact@safe-digitalisation.fr. <a href="https://www.safe-digitalisation.fr/informations-legales.html#confidentialite" target="_blank" rel="noopener">Politique de confidentialité</a>.</p>
     <div class="cf-turnstile" id="cf-turnstile-audit" data-sitekey="0x4AAAAAAE0whlsk7nDHoVec" data-action="audit" data-callback="onTurnstileAudit" data-error-callback="onTurnstileAuditExpired" data-expired-callback="onTurnstileAuditExpired" style="margin:12px 0"></div>
     <button class="btn-gen" id="btn-gen" onclick="genPDF()">📥 Télécharger le rapport PDF</button>
     <button class="btn-cancel" onclick="closeModal()">Annuler</button>
@@ -176,14 +179,18 @@ let _tsToken = '';
 window.onTurnstileAudit = function (t) { _tsToken = t; };
 window.onTurnstileAuditExpired = function () { _tsToken = ''; };
 
-async function sendAuditEmail(to_email, to_name, params) {
+async function sendAuditEmail(to_email, to_name, params, consent_contact) {
   const turnstile_token = _tsToken;
   _tsToken = '';
   try {
     const r = await fetch('/api/send-audit', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ to_email, to_name, params, turnstile_token }),
+      body: JSON.stringify({
+        to_email, to_name, params, turnstile_token,
+        consent_contact: consent_contact === true,   // booléen strict
+        consent_date: new Date().toISOString(),      // date du choix (oui ou non)
+      }),
     });
     if (r.ok) showToast('Rapport envoyé par email ✓', 'ok');
     else if (r.status === 403) showToast('PDF généré — vérification anti-robot refusée, réessayez', 'warn');
@@ -221,8 +228,6 @@ function applyConfig(){
   document.getElementById('chip').textContent = `${CFG.chipIcon} ${CFG.chipLabel}`;
   document.getElementById('score-s').textContent = CFG.scoreLabel;
   document.getElementById('modal-title').textContent = `📄 Rapport ${CFG.title}`;
-  document.getElementById('consent-text').innerHTML =
-    `J'autorise S@FE à conserver mes coordonnées dans le cadre du suivi ${CFG.consentSuffix}. Elles sont traitées par S@FE et ses sous-traitants techniques (Cloudflare, Brevo), jamais revendues. <a href="https://www.safe-digitalisation.fr/informations-legales.html#confidentialite" target="_blank" rel="noopener">Politique de confidentialité</a>.`;
 }
 
 function init(){
@@ -317,9 +322,8 @@ function genPDF(){
   const email = document.getElementById('f-email').value.trim();
   const ent = document.getElementById('f-ent').value.trim();
   const tel = document.getElementById('f-tel').value.trim();
-  const rgpd = document.getElementById('f-rgpd').checked;
+  const contact = document.getElementById('f-contact').checked === true;
   if (!nom || !email) { showToast('Nom et e-mail obligatoires', 'err'); return; }
-  if (!rgpd) { showToast('Consentement RGPD requis', 'err'); return; }
   if (!_tsToken) { showToast('Vérification anti-robot en cours — patientez quelques secondes puis réessayez', 'err'); return; }
 
   const total = Object.values(ans).reduce((s, a) => s + W[a.r], 0);
@@ -394,7 +398,10 @@ th{background:${CFG.color};color:#fff;padding:8px 10px;text-align:left;font-size
   <ul>${recoHtml}</ul>
 </div>
 <div class="consent-box">
-  ✓ Consentement RGPD recueilli le ${now}. ${nom} (${email}) autorise S@FE à conserver ses coordonnées pour le suivi de ce diagnostic. Données traitées par S@FE et ses sous-traitants techniques, jamais revendues (politique de confidentialité : www.safe-digitalisation.fr/informations-legales).
+  ${contact
+    ? `Contact : le ${now}, vous avez accepté que S@FE vous contacte à propos de ce diagnostic. Coordonnées conservées 3 ans après notre dernier échange. Retrait à tout moment : écrire à contact@safe-digitalisation.fr.`
+    : `Contact : non demandé. S@FE ne conserve pas vos coordonnées et ne vous relancera pas. Questions sur vos données : contact@safe-digitalisation.fr.`}
+  Politique de confidentialité : www.safe-digitalisation.fr/informations-legales.
 </div>
 <div class="footer">
   <span>S@FE — Safe Digitalisation · contact@safe-digitalisation.fr</span>
@@ -418,7 +425,8 @@ th{background:${CFG.color};color:#fff;padding:8px 10px;text-align:left;font-size
     niveau_bg: niveauBg, niveau_border: niveauBorder,
     rows: rowsData, recommandations: reco, date: now,
     conseiller: 'Safe Digitalisation',
-  });
+  }, contact);
+  document.getElementById('f-contact').checked = false;
 }
 
 function restart(){
