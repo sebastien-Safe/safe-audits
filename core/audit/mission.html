@@ -161,7 +161,7 @@ h1,h2,h3{font-family:var(--ff-disp);color:#fff;line-height:1.2;letter-spacing:-.
       <input type="checkbox" id="f-contact" name="consent_contact" value="1">
       <span>J'accepte que S@FE me contacte à propos de mon diagnostic. <em>(facultatif)</em></span>
     </label>
-    <p class="consent-info">Votre rapport vous est envoyé par e-mail dans tous les cas (sous-traitants techniques : Cloudflare, Brevo). Sans cette case, S@FE ne conserve pas vos coordonnées et ne vous relance pas. Avec, elles sont conservées 3 ans après notre dernier échange ; vous pouvez retirer votre accord à tout moment en écrivant à contact@safe-digitalisation.fr. <a href="https://www.safe-digitalisation.fr/informations-legales.html#confidentialite" target="_blank" rel="noopener">Politique de confidentialité</a>.</p>
+    <p class="consent-info">Votre rapport vous est envoyé par e-mail dans tous les cas (sous-traitants techniques : Cloudflare, Brevo). Sans cette case, S@FE ne conserve pas vos coordonnées et ne vous relance pas. Avec, vous recevez un lien pour confirmer votre demande (valable 7 jours) ; une fois confirmée, vos coordonnées sont conservées 3 ans après notre dernier échange et vous pouvez retirer votre accord à tout moment en écrivant à contact@safe-digitalisation.fr. <a href="https://www.safe-digitalisation.fr/informations-legales.html#confidentialite" target="_blank" rel="noopener">Politique de confidentialité</a>.</p>
     <div class="cf-turnstile" id="cf-turnstile-audit" data-sitekey="0x4AAAAAAE0whlsk7nDHoVec" data-action="audit" data-callback="onTurnstileAudit" data-error-callback="onTurnstileAuditExpired" data-expired-callback="onTurnstileAuditExpired" style="margin:12px 0"></div>
     <button class="btn-gen" id="btn-gen" onclick="genPDF()">📥 Télécharger le rapport PDF</button>
     <button class="btn-cancel" onclick="closeModal()">Annuler</button>
@@ -192,7 +192,7 @@ async function sendAuditEmail(to_email, to_name, params, consent_contact) {
         consent_date: new Date().toISOString(),      // date du choix (oui ou non)
       }),
     });
-    if (r.ok) showToast('Rapport envoyé par email ✓', 'ok');
+    if (r.ok) showToast(consent_contact ? 'Rapport envoyé ✓ — confirmez votre demande de contact via le lien reçu par e-mail' : 'Rapport envoyé par email ✓', 'ok');
     else if (r.status === 403) showToast('PDF généré — vérification anti-robot refusée, réessayez', 'warn');
     else if (r.status === 429) showToast('PDF généré — trop de demandes, réessayez plus tard', 'warn');
     else showToast('PDF généré — email non envoyé', 'warn');
@@ -399,7 +399,7 @@ th{background:${CFG.color};color:#fff;padding:8px 10px;text-align:left;font-size
 </div>
 <div class="consent-box">
   ${contact
-    ? `Contact : le ${now}, vous avez accepté que S@FE vous contacte à propos de ce diagnostic. Coordonnées conservées 3 ans après notre dernier échange. Retrait à tout moment : écrire à contact@safe-digitalisation.fr.`
+    ? `Contact : demande faite le ${now}, à confirmer avec le lien reçu par e-mail (valable 7 jours) ; sans confirmation, rien n'est conservé. Une fois confirmée : coordonnées conservées 3 ans après notre dernier échange ; retrait à tout moment en écrivant à contact@safe-digitalisation.fr.`
     : `Contact : non demandé. S@FE ne conserve pas vos coordonnées et ne vous relancera pas. Questions sur vos données : contact@safe-digitalisation.fr.`}
   Politique de confidentialité : www.safe-digitalisation.fr/informations-legales.
 </div>

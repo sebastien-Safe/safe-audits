@@ -18,9 +18,12 @@
   "routes": [{ "pattern": "audits.safe-digitalisation.fr", "custom_domain": true }],
   "workers_dev": false,
   "preview_urls": false,
-  // Worker : POST /api/send-audit (rapport au visiteur + notification à l'équipe,
-  // via Brevo). Tout le reste est servi comme avant par les assets statiques.
+  // Worker : POST /api/send-audit (rapport au visiteur, via Brevo) et
+  // POST /api/confirm-contact (notification à l'équipe après double opt-in).
+  // Tout le reste est servi comme avant par les assets statiques.
   //   wrangler secret put BREVO      (clé API Brevo, jamais dans le dépôt)
+  //   openssl rand -base64 32 | npx wrangler secret put OPTIN_SECRET
+  //                                  (chiffrement des liens de confirmation de contact)
   "main": "worker.js",
   "assets": {
     "directory": ".",

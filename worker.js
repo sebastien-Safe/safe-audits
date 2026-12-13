@@ -3,18 +3,27 @@
    send-audit-email / create-lead de Supabase).
 
    POST /api/send-audit  { to_email, to_name, params, consent_contact, consent_date }
-     1. envoie toujours le rapport au visiteur (Brevo), à la seule adresse saisie ;
-     2. SEULEMENT si consent_contact === true (case non pré-cochée, RGPD 6.1.a) :
-        notification à l'équipe S@FE (Brevo), reply-to = visiteur, avec la date
-        du consentement. Sans consentement : aucune notification, aucune relance.
-   Aucune donnée n'est stockée par le Worker. Avec consentement, le seul
-   enregistrement est l'e-mail reçu à contact@ (conservé 3 ans après le dernier
-   contact). Le contenu libre (rows, recommandations, nom…) est borné et ses
-   liens neutralisés, pour éviter tout usage du formulaire comme relais d'envoi.
+     Envoie toujours le rapport au visiteur (Brevo), à la seule adresse saisie.
+     Si consent_contact === true (case non pré-cochée, RGPD 6.1.a), le rapport
+     contient en plus un lien de confirmation (double opt-in, 7 jours). Aucune
+     notification interne à ce stade : rien n'arrive à contact@.
+   POST /api/confirm-contact  { t }
+     Appelé par la page confirmer-contact.html quand le titulaire de l'adresse
+     clique « Je confirme ». Le jeton est déchiffré et vérifié (date limite),
+     puis la notification part à contact@ avec les deux dates : case cochée et
+     confirmation. C'est le seul enregistrement (conservé 3 ans après le dernier
+     contact). Sans confirmation : rien n'est conservé, aucune relance.
+   Le jeton est chiffré (AES-GCM, clé tirée de OPTIN_SECRET) et placé après le
+   « # » du lien : il n'est jamais envoyé au serveur dans l'URL ni journalisé.
+   Aucune donnée n'est stockée par le Worker. Le contenu libre (rows,
+   recommandations, nom…) est borné et ses liens neutralisés, pour éviter tout
+   usage du formulaire comme relais d'envoi.
 
    Secrets / variables (wrangler) :
      BREVO              secret   clé API Brevo (wrangler secret put BREVO)
      TURNSTILE_SECRET   secret   clé secrète du widget Turnstile (anti-robot)
+     OPTIN_SECRET       secret   clé de chiffrement des liens de confirmation
+                                 (openssl rand -base64 32 | npx wrangler secret put OPTIN_SECRET)
      NOTIFY_EMAIL    var      destinataire de la notification (défaut ci-dessous)
    Bindings facultatifs (anti-abus) : RL_IP, RL_EMAIL (Rate Limiting).
    ========================================================================== */
@@ -30,6 +39,8 @@ const MISSIONS = {
   ia: "Usages de l’IA", cyber: "Cybersécurité", social: "Réseaux sociaux",
 };
 const HEX = /^#[0-9a-fA-F]{6}$/;
+const OPTIN_DAYS = 7;
+const CONFIRM_PAGE = "https://audits.safe-digitalisation.fr/core/audit/confirmer-contact.html";
 const color = (v, d) => (typeof v === "string" && HEX.test(v) ? v : d);
 const DEFAULT_NOTIFY = "contact@safe-digitalisation.fr";
 const ALLOWED_ORIGINS = new Set(["https://audits.safe-digitalisation.fr"]);
@@ -43,10 +54,12 @@ function rgpdHtml(p) {
   const a = (href, txt) => `<a href="${href}" style="color:#1e40af">${txt}</a>`;
   const retrait = a(`mailto:${CONTACT}?subject=${encodeURIComponent("Retrait de mon consentement")}`, CONTACT);
   const corps = p.consent
-    ? `<p ${st}><strong>Contact :</strong> le ${esc(p.consent_le)}, vous avez accepté que S@FE vous contacte à propos de ce diagnostic.
-  S@FE conserve vos coordonnées et ce diagnostic pendant 3 ans après notre dernier échange, puis les supprime.</p>
-  <p ${st}><strong>Retirer votre consentement :</strong> répondez à cet e-mail ou écrivez à ${retrait}.
-  Nous cessons alors tout contact et supprimons vos coordonnées sous 30 jours.</p>`
+    ? `<p ${st}><strong>Contact :</strong> le ${esc(p.consent_le)}, la case « J'accepte que S@FE me contacte à propos de mon diagnostic » a été cochée avec cette adresse.
+  Pour valider cette demande, confirmez-la avec le bouton ci-dessous (lien valable ${OPTIN_DAYS} jours).
+  Sans confirmation, S@FE ne conserve pas vos coordonnées et ne vous contactera pas.</p>
+  <p style="margin:8px 0 10px;text-align:center"><a href="${esc(p.confirm_url)}" style="display:inline-block;background:#0a1628;color:#fff;font-weight:700;font-size:13px;padding:10px 20px;border-radius:8px;text-decoration:none">Je confirme ma demande de contact</a></p>
+  <p ${st}>Une fois confirmée, S@FE conserve vos coordonnées et ce diagnostic pendant 3 ans après notre dernier échange, puis les supprime.
+  <strong>Retirer votre consentement :</strong> répondez à cet e-mail ou écrivez à ${retrait} ; nous cessons alors tout contact et supprimons vos coordonnées sous 30 jours.</p>`
     : `<p ${st}><strong>Contact :</strong> vous n'avez pas demandé à être contacté.
   S@FE ne conserve pas vos coordonnées : ce rapport vous est seulement envoyé, sans copie à notre équipe et sans relance.</p>
   <p ${st}>Si vous changez d'avis, ou pour toute question sur vos données, écrivez à ${a(`mailto:${CONTACT}`, CONTACT)}.</p>`;
@@ -270,6 +283,34 @@ const parisDate = (d) => {
   return `${f({ day: "2-digit", month: "2-digit", year: "numeric" })} à ${f({ hour: "2-digit", minute: "2-digit" })}`;
 };
 
+// ── Jetons de confirmation (double opt-in), sans stockage ─────────────────────
+const b64u = (bytes) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const unb64u = (t) => Uint8Array.from(atob(t.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((t.length + 3) % 4)), (c) => c.charCodeAt(0));
+
+async function optinKey(secret) {
+  const raw = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("safe-audits-optin:" + secret));
+  return crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt", "decrypt"]);
+}
+
+async function sealToken(secret, data) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, await optinKey(secret),
+    new TextEncoder().encode(JSON.stringify(data))));
+  const out = new Uint8Array(iv.length + ct.length);
+  out.set(iv); out.set(ct, iv.length);
+  return b64u(out);
+}
+
+async function openToken(secret, token) {
+  if (typeof token !== "string" || token.length > 3000 || !/^[A-Za-z0-9_-]+$/.test(token)) return null;
+  try {
+    const bin = unb64u(token);
+    if (bin.length < 29) return null;
+    const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: bin.slice(0, 12) }, await optinKey(secret), bin.slice(12));
+    return JSON.parse(new TextDecoder().decode(pt));
+  } catch { return null; }
+}
+
 async function brevo(env, payload) {
   const r = await fetch("https://api.brevo.com/v3/smtp/email", {
     method: "POST",
@@ -304,7 +345,7 @@ async function sendAudit(request, env) {
   if (origin && !ALLOWED_ORIGINS.has(origin) && !/^http:\/\/localhost(:\d+)?$/.test(origin)) {
     return json({ error: "forbidden" }, 403);
   }
-  if (!env.BREVO || !env.TURNSTILE_SECRET) return json({ error: "service_unavailable" }, 500);
+  if (!env.BREVO || !env.TURNSTILE_SECRET || !env.OPTIN_SECRET) return json({ error: "service_unavailable" }, 500);
 
   const raw = await request.text();
   if (raw.length > MAX_BODY) return json({ error: "payload_too_large" }, 413);
@@ -349,7 +390,18 @@ async function sendAudit(request, env) {
     rdv_url: `mailto:${CONTACT}?subject=` + encodeURIComponent("Accompagnement suite à mon diagnostic " + mission),
     consent,
     consent_le: consent ? parisDate(now) : "",
+    confirm_url: "",
   };
+
+  // Case cochée : lien de confirmation chiffré (rien n'est stocké, rien n'est envoyé à contact@).
+  if (consent) {
+    const token = await sealToken(env.OPTIN_SECRET, {
+      v: 1, e: email, n: nom, tel: params.telephone, ent: params.entreprise,
+      m: mission, s: params.score, niv: params.niveau,
+      ck: now.toISOString(), dc: dateClient, exp: now.getTime() + OPTIN_DAYS * 86400000,
+    });
+    params.confirm_url = `${CONFIRM_PAGE}#t=${token}`;
+  }
 
   const sujet = mission;
   const ok = await brevo(env, {
@@ -361,23 +413,49 @@ async function sendAudit(request, env) {
   });
   if (!ok) return json({ error: "mail_failed" }, 502);
 
-  // Sans consentement : aucune notification interne, rien n'arrive dans Gmail.
-  if (!consent) return json({ ok: true });
+  // Aucune notification interne ici : avec la case cochée, elle ne part qu'après
+  // confirmation par le titulaire de l'adresse (/api/confirm-contact).
+  return json({ ok: true, confirmation: consent });
+}
 
-  // Avec consentement : notification à l'équipe, non bloquante.
-  const notif = `<p><strong>Nouveau diagnostic ${esc(sujet)}</strong> — score ${esc(params.score)}% (${esc(params.niveau)})</p>
-<ul><li>Nom : ${esc(nom)}</li><li>E-mail : ${esc(email)}</li><li>Téléphone : ${esc(params.telephone)}</li><li>Entreprise : ${esc(params.entreprise)}</li></ul>
-<p><strong>Consentement à être contacté : oui, le ${esc(params.consent_le)}</strong> (heure de Paris, horodatage serveur${dateClient ? ` ; navigateur : ${esc(dateClient)}` : ""}). Case non pré-cochée, distincte de la demande de diagnostic.</p>
+async function confirmContact(request, env) {
+  if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
+  const origin = request.headers.get("Origin");
+  if (origin && !ALLOWED_ORIGINS.has(origin) && !/^http:\/\/localhost(:\d+)?$/.test(origin)) {
+    return json({ error: "forbidden" }, 403);
+  }
+  if (!env.BREVO || !env.OPTIN_SECRET) return json({ error: "service_unavailable" }, 500);
+
+  const raw = await request.text();
+  if (raw.length > 4096) return json({ error: "payload_too_large" }, 413);
+  let body;
+  try { body = JSON.parse(raw); } catch { return json({ error: "invalid_json" }, 400); }
+
+  const ip = request.headers.get("CF-Connecting-IP") || "unknown";
+  if (await limited(env.RL_IP, ip)) return json({ error: "rate_limit" }, 429);
+
+  const d = await openToken(env.OPTIN_SECRET, body && body.t);
+  if (!d || d.v !== 1 || !EMAIL_RE.test(String(d.e || ""))) return json({ error: "lien_invalide" }, 400);
+  if (typeof d.exp !== "number" || Date.now() > d.exp) return json({ error: "lien_expire" }, 410);
+  // Limite les doublons (double clic, lien rouvert) : 2 confirmations par minute et par adresse.
+  if (await limited(env.RL_EMAIL, "confirm:" + d.e)) return json({ error: "rate_limit" }, 429);
+
+  const now = new Date();
+  const ck = new Date(d.ck);
+  const notif = `<p><strong>Nouveau diagnostic ${esc(d.m)}</strong> — score ${esc(d.s)}% (${esc(d.niv)})</p>
+<ul><li>Nom : ${esc(d.n)}</li><li>E-mail : ${esc(d.e)}</li><li>Téléphone : ${esc(d.tel)}</li><li>Entreprise : ${esc(d.ent)}</li></ul>
+<p><strong>Consentement à être contacté : oui, le ${esc(parisDate(now))}</strong> (heure de Paris).
+Case (non pré-cochée) cochée le ${esc(isNaN(ck) ? "?" : parisDate(ck))}${d.dc ? ` (navigateur : ${esc(d.dc)})` : ""}, puis confirmée par le titulaire de l'adresse via le lien personnel envoyé à ${esc(d.e)} (double opt-in).</p>
 <p>Conservation : 3 ans après le dernier contact. Retrait : si la personne le demande (réponse à ${CONTACT}), cesser tout contact et supprimer ce message et ses coordonnées sous 30 jours.</p>
-<p>Le rapport complet a été envoyé au visiteur ; répondre à ce message écrit directement à ${esc(nom)}.</p>`;
-  await brevo(env, {
+<p>Le rapport complet a été envoyé au visiteur ; répondre à ce message écrit directement à ${esc(d.n)}.</p>`;
+  const ok = await brevo(env, {
     to: [{ email: env.NOTIFY_EMAIL || DEFAULT_NOTIFY }],
-    subject: `[Audit ${sujet}] ${nom} — ${params.score}% — contact accepté`,
+    subject: `[Audit ${clean(d.m, 60)}] ${clean(d.n, 80)} — ${clean(d.s, 3)}% — contact confirmé`,
     htmlContent: notif,
     sender: SENDER,
-    replyTo: { email, name: nom },
-  }).catch(() => {});
-
+    replyTo: { email: d.e, name: clean(d.n, 80) },
+  });
+  if (!ok) return json({ error: "mail_failed" }, 502);
   return json({ ok: true });
 }
 
@@ -385,6 +463,7 @@ export default {
   async fetch(request, env) {
     const { pathname } = new URL(request.url);
     if (pathname === "/api/send-audit") return sendAudit(request, env);
+    if (pathname === "/api/confirm-contact") return confirmContact(request, env);
     return env.ASSETS.fetch(request);
   },
 };

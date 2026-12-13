@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Confirmer ma demande de contact — S@FE</title>
+<style>
+body{margin:0;background:#0a1628;color:#e2e8f0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;line-height:1.55}
+main{max-width:560px;margin:8vh auto;padding:28px 24px;background:#111f36;border:1px solid #1e3352;border-radius:14px}
+.logo{font-size:22px;font-weight:900;letter-spacing:-1px;color:#fff}.logo b{color:#f59e0b}
+h1{font-size:1.25rem;color:#fff;margin:18px 0 10px}
+p{margin:0 0 12px;font-size:.95rem}
+small{color:#94a3b8;font-size:.8rem}
+a{color:#fbbf24}
+button{width:100%;padding:13px;border:none;border-radius:10px;background:#f59e0b;color:#0a1628;font-weight:700;font-size:1rem;cursor:pointer;margin:6px 0 14px}
+button:disabled{opacity:.5;cursor:not-allowed}
+#etat{min-height:1.5em;font-weight:600}
+.ok{color:#86efac}.err{color:#fca5a5}
+</style>
+</head>
+<body>
+<main>
+  <div class="logo">S<b>@</b>FE</div>
+  <h1>Confirmer ma demande de contact</h1>
+  <p>En confirmant, vous acceptez que S@FE vous contacte à propos de votre diagnostic. S@FE conserve alors vos coordonnées et ce diagnostic pendant 3 ans après notre dernier échange, puis les supprime.</p>
+  <p>Vous pouvez retirer votre consentement à tout moment en écrivant à <a href="mailto:contact@safe-digitalisation.fr?subject=Retrait%20de%20mon%20consentement">contact@safe-digitalisation.fr</a> : nous cessons alors tout contact et supprimons vos coordonnées sous 30 jours.</p>
+  <button id="btn" type="button" disabled>Je confirme ma demande de contact</button>
+  <p id="etat" role="status" aria-live="polite"></p>
+  <p><small>Vous n'êtes pas à l'origine de cette demande ? Fermez simplement cette page : sans confirmation, rien n'est conservé.
+  <a href="https://www.safe-digitalisation.fr/informations-legales.html#confidentialite" target="_blank" rel="noopener">Politique de confidentialité</a>.</small></p>
+</main>
+<script>
+// Le jeton est après le « # » : il n'est jamais envoyé au serveur dans l'URL.
+// On le lit puis on le retire de la barre d'adresse et de l'historique.
+(function () {
+  var m = /[#&]t=([A-Za-z0-9_-]{20,3000})/.exec(location.hash);
+  var t = m ? m[1] : '';
+  try { history.replaceState(null, '', location.pathname); } catch (e) {}
+  var btn = document.getElementById('btn'), etat = document.getElementById('etat');
+  function msg(txt, cls) { etat.textContent = txt; etat.className = cls || ''; }
+  if (!t) { msg('Lien incomplet. Ouvrez le lien directement depuis l’e-mail reçu.', 'err'); return; }
+  btn.disabled = false;
+  btn.addEventListener('click', async function () {
+    btn.disabled = true; msg('Envoi en cours…');
+    try {
+      var r = await fetch('/api/confirm-contact', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ t: t }) });
+      if (r.ok) { msg('Merci, votre demande est confirmée. S@FE vous contactera à propos de votre diagnostic.', 'ok'); t = ''; return; }
+      if (r.status === 410) msg('Ce lien a expiré (7 jours). Refaites le diagnostic si vous souhaitez être contacté.', 'err');
+      else if (r.status === 429) { msg('Trop de tentatives, réessayez dans une minute.', 'err'); btn.disabled = false; }
+      else if (r.status === 400) msg('Lien invalide. Ouvrez le lien directement depuis l’e-mail reçu.', 'err');
+      else { msg('Une erreur est survenue, réessayez plus tard.', 'err'); btn.disabled = false; }
+    } catch (e) { msg('Connexion impossible, réessayez.', 'err'); btn.disabled = false; }
+  });
+})();
+</script>
+</body>
+</html>
